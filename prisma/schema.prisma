@@ -1,0 +1,386 @@
+// Database schema for the restaurant platform (PostgreSQL on Supabase).
+// Money is stored as integer KOBO (1 naira = 100 kobo) to avoid floating-point errors.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Enums ----------
+
+enum StaffRole {
+  ADMIN
+  MANAGER
+  CASHIER
+  KITCHEN
+}
+
+enum OrderType {
+  DINE_IN
+  TAKEAWAY
+  PICKUP
+  DELIVERY
+}
+
+enum OrderSource {
+  WEBSITE
+  POS
+}
+
+// Kitchen / customer-visible workflow. Payment is tracked separately.
+enum OrderStatus {
+  NEW
+  ACCEPTED
+  PREPARING
+  READY
+  OUT_FOR_DELIVERY
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  PAYSTACK
+  BANK_TRANSFER
+  CARD_TERMINAL
+}
+
+enum DiscountType {
+  PERCENT
+  FIXED
+}
+
+// ---------- Staff ----------
+
+// Linked to a Supabase Auth user via authUserId.
+model Staff {
+  id         String    @id @default(uuid())
+  authUserId String    @unique
+  email      String    @unique
+  fullName   String
+  role       StaffRole
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  orders    Order[]
+  payments  Payment[]   @relation("PaymentConfirmedBy")
+  auditLogs AuditLog[]
+}
+
+// ---------- Customers ----------
+
+model Customer {
+  id        String   @id @default(uuid())
+  fullName  String
+  phone     String
+  email     String?
+  createdAt DateTime @default(now())
+
+  orders Order[]
+
+  @@index([phone])
+  @@index([email])
+}
+
+// ---------- Menu ----------
+
+model Category {
+  id        String   @id @default(uuid())
+  name      String   @unique
+  slug      String   @unique
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  items MenuItem[]
+}
+
+model MenuItem {
+  id          String   @id @default(uuid())
+  categoryId  String
+  name        String
+  slug        String   @unique
+  description String   @default("")
+  priceKobo   Int
+  imageUrl    String?
+  isAvailable Boolean  @default(true)
+  isFeatured  Boolean  @default(false)
+  isPopular   Boolean  @default(false)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  category   Category        @relation(fields: [categoryId], references: [id])
+  variations MenuVariation[]
+  extras     MenuExtra[]
+  orderItems OrderItem[]
+
+  @@index([categoryId])
+  @@index([isAvailable])
+}
+
+// e.g. "Regular", "Large". priceKobo is the FULL price for that variation.
+model MenuVariation {
+  id         String  @id @default(uuid())
+  menuItemId String
+  name       String
+  priceKobo  Int
+  isDefault  Boolean @default(false)
+
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@index([menuItemId])
+}
+
+// e.g. "Extra chicken". priceKobo is added to the item price.
+model MenuExtra {
+  id          String  @id @default(uuid())
+  menuItemId  String
+  name        String
+  priceKobo   Int
+  isAvailable Boolean @default(true)
+
+  menuItem MenuItem @relation(fields: [menuItemId], references: [id], onDelete: Cascade)
+
+  @@index([menuItemId])
+}
+
+// ---------- Tables (dine-in) ----------
+
+model DiningTable {
+  id       String  @id @default(uuid())
+  label    String  @unique
+  seats    Int     @default(4)
+  isActive Boolean @default(true)
+
+  orders Order[]
+}
+
+// ---------- Promotions ----------
+
+model Promotion {
+  id           String       @id @default(uuid())
+  code         String       @unique
+  description  String       @default("")
+  discountType DiscountType
+  // PERCENT: whole number 1-100. FIXED: amount in kobo.
+  discountValue Int
+  minOrderKobo Int          @default(0)
+  startsAt     DateTime?
+  endsAt       DateTime?
+  isActive     Boolean      @default(true)
+  createdAt    DateTime     @default(now())
+
+  orders Order[]
+}
+
+// ---------- Orders ----------
+
+model Order {
+  id           String      @id @default(uuid())
+  // Human-friendly unique number shown to customers, e.g. "A-20261215-0042".
+  orderNumber  String      @unique
+  // Random secret shown on the confirmation page; combined with phone for tracking.
+  trackingCode String
+  source       OrderSource
+  type         OrderType
+  status       OrderStatus   @default(NEW)
+  paymentStatus PaymentStatus @default(PENDING)
+
+  customerId   String?
+  // Snapshot of customer details at order time.
+  customerName  String
+  customerPhone String
+  customerEmail String?
+
+  deliveryAddress      String?
+  deliveryInstructions String?
+  notes                String?
+  tableId              String?
+  staffId              String?
+  promotionId          String?
+
+  subtotalKobo    Int
+  discountKobo    Int @default(0)
+  deliveryFeeKobo Int @default(0)
+  taxKobo         Int @default(0)
+  totalKobo       Int
+
+  cancelReason String?
+  acceptedAt   DateTime?
+  readyAt      DateTime?
+  completedAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  customer  Customer?    @relation(fields: [customerId], references: [id])
+  table     DiningTable? @relation(fields: [tableId], references: [id])
+  staff     Staff?       @relation(fields: [staffId], references: [id])
+  promotion Promotion?   @relation(fields: [promotionId], references: [id])
+  items     OrderItem[]
+  payments  Payment[]
+
+  @@index([status, createdAt])
+  @@index([paymentStatus])
+  @@index([createdAt])
+  @@index([customerPhone])
+}
+
+// Names and prices are COPIED at order time so history never changes.
+model OrderItem {
+  id                 String  @id @default(uuid())
+  orderId            String
+  menuItemId         String?
+  nameSnapshot       String
+  descriptionSnapshot String @default("")
+  variationName      String?
+  unitPriceKobo      Int
+  quantity           Int
+  // JSON array: [{ name: string, priceKobo: number }]
+  extras             Json    @default("[]")
+  extrasTotalKobo    Int     @default(0)
+  lineTotalKobo      Int
+  instructions       String?
+
+  order    Order     @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  menuItem MenuItem? @relation(fields: [menuItemId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([menuItemId])
+}
+
+// ---------- Payments ----------
+
+model Payment {
+  id          String        @id @default(uuid())
+  orderId     String
+  method      PaymentMethod
+  status      PaymentStatus @default(PENDING)
+  amountKobo  Int
+  // Paystack reference (unique => duplicate transactions are impossible).
+  reference   String?       @unique
+  // CASH only
+  amountTenderedKobo Int?
+  changeKobo         Int?
+  // BANK_TRANSFER / CARD_TERMINAL notes (e.g. sender name, POS slip number)
+  externalNote String?
+  confirmedById String?
+  paidAt       DateTime?
+  rawGatewayResponse Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  order       Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  confirmedBy Staff? @relation("PaymentConfirmedBy", fields: [confirmedById], references: [id])
+
+  @@index([orderId])
+  @@index([status])
+}
+
+// Every webhook event id we have processed (idempotency).
+model WebhookEvent {
+  id          String   @id @default(uuid())
+  provider    String
+  eventKey    String   @unique
+  receivedAt  DateTime @default(now())
+}
+
+// ---------- Settings (single row, id = 1) ----------
+
+model RestaurantSettings {
+  id                  Int      @id @default(1)
+  name                String   @default("Savora Kitchen")
+  tagline             String   @default("Fresh, fast, and made to order")
+  logoUrl             String?
+  heroImageUrl        String?
+  address             String   @default("12 Example Street, Minna, Niger State")
+  phone               String   @default("+234 800 000 0000")
+  email               String   @default("hello@example.com")
+  // JSON: { mon: {open:"08:00", close:"21:00", closed:false}, ... }
+  openingHours        Json     @default("{}")
+  deliveryFeeKobo     Int      @default(50000)
+  minOrderKobo        Int      @default(100000)
+  taxPercent          Decimal  @default(0) @db.Decimal(5, 2)
+  pickupEnabled       Boolean  @default(true)
+  deliveryEnabled     Boolean  @default(true)
+  isOpen              Boolean  @default(true)
+  currency            String   @default("NGN")
+  receiptFooter       String   @default("Thank you for dining with us!")
+  receiptShowLogo     Boolean  @default(true)
+  // Max discount (percent) a CASHIER may apply without a manager.
+  cashierMaxDiscountPercent Int @default(10)
+  updatedAt           DateTime @updatedAt
+}
+
+// ---------- Audit log ----------
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  staffId    String?
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  staff Staff? @relation(fields: [staffId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([entityType, entityId])
+}
+
+// ---------- Rate limiting (works across serverless instances) ----------
+
+model RateLimit {
+  key         String   @id
+  count       Int      @default(0)
+  windowStart DateTime @default(now())
+}
+
+// ---------- Optional local print bridge queue ----------
+
+enum PrintJobType {
+  RECEIPT
+  KITCHEN_TICKET
+}
+
+enum PrintJobStatus {
+  QUEUED
+  PRINTED
+  FAILED
+}
+
+model PrintJob {
+  id        String         @id @default(uuid())
+  orderId   String
+  type      PrintJobType
+  status    PrintJobStatus @default(QUEUED)
+  error     String?
+  createdAt DateTime       @default(now())
+  printedAt DateTime?
+
+  @@index([status, createdAt])
+}
+
+// ---------- Realtime signal (no personal data) ----------
+// A database trigger (supabase/setup.sql) writes one row per order here whenever its
+// status or payment status changes. Kitchen screens subscribe to THIS table, so
+// customer details never travel over the realtime websocket.
+model OrderEvent {
+  orderId       String   @id
+  status        String
+  paymentStatus String
+  updatedAt     DateTime @default(now())
+}
