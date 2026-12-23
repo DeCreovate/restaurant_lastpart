@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+/*
+  DESIGN SYSTEM
+  Brand colors live here as CSS variables. To rebrand the whole site, change
+  these values (or use the settings page for name/logo). Tailwind picks them up
+  through the @theme block below, e.g. `bg-brand`, `text-ink`, `bg-cream`.
+*/
+@theme {
+  --color-ink: #1d1b18;
+  --color-ink-soft: #55504a;
+  --color-cream: #faf6ee;
+  --color-sand: #f0e8d8;
+  --color-line: #e4dac6;
+  --color-brand: #b8321f; /* chili red: main actions */
+  --color-brand-dark: #8f2515;
+  --color-accent: #e3a032; /* saffron: highlights */
+  --color-herb: #2f5d3a; /* green: success, available */
+  --color-danger: #b42318;
+  /* System fonts keep the build independent of Google Fonts. Swap in next/font later if you wish. */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--color-cream);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+}
+
+/* Reusable component classes (keep markup short and consistent).
+   Tailwind v4 uses @utility so these can also be combined with variants and other @apply rules. */
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-lg px-5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+}
+@utility btn-primary {
+  @apply btn bg-brand text-white hover:bg-brand-dark;
+}
+@utility btn-secondary {
+  @apply btn border border-line bg-white text-ink hover:bg-sand;
+}
+@utility btn-ghost {
+  @apply btn text-ink-soft hover:bg-sand;
+}
+@utility btn-danger {
+  @apply btn bg-danger text-white hover:opacity-90;
+}
+@utility input {
+  @apply min-h-11 w-full rounded-lg border border-line bg-white px-3 text-sm placeholder:text-ink-soft/60 focus:border-brand focus:outline-none;
+}
+@utility label {
+  @apply mb-1 block text-sm font-medium text-ink;
+}
+@utility card {
+  @apply rounded-xl border border-line bg-white;
+}
+@utility badge {
+  @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold;
+}
+@utility container-page {
+  @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+}
+
+/* Skeleton loading shimmer */
+@keyframes shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-sand);
+  border-radius: 0.5rem;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent);
+  animation: shimmer 1.4s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .skeleton::after {
+    animation: none;
+  }
+}
